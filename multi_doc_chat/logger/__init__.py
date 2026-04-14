@@ -1,5 +1,5 @@
 
-from custom_logger import CustomLogger as _CustomLogger  # backward compat
+from multi_doc_chat.logger.custom_logger import CustomLogger as _CustomLogger  # backward compat
 try:
     from custom_logger import CustomLogger
 except Exception:
