@@ -8,7 +8,7 @@ from multi_doc_chat.logger import GLOBAL_LOGGER as log
 from multi_doc_chat.exception.custom_exception import DocumentPortalException
 
 class ApiKeyManager:
-    REQUIRED_KEYS = ["GEMINI_API_KEY"]
+    REQUIRED_KEYS = ["GOOGLE_API_KEY"]
     
     def __init__(self):
         self.api_keys = {}
@@ -69,7 +69,7 @@ class ModelLoader:
             model_name = self.config["embedding_model"]["model_name"]
             log.info("Loading embedding model", model=model_name)
             return GoogleGenerativeAIEmbeddings(
-                model = model_name,gemini_api_key=self.api_key_mgr.get("GEMINI_API_KEY"))
+                model = model_name,gemini_api_key=self.api_key_mgr.get("GOOGLE_API_KEY"))
         except Exception as e:
             log.error("Error loading embedding model", error=str(e))
             raise DocumentPortalException("Failed to load embedding model", sys)
@@ -97,8 +97,8 @@ class ModelLoader:
 
         if provider == "google":
             return ChatGoogleGenerativeAI(
-            model=model_name,
-            google_api_key=self.api_key_mgr.get("GOOGLE_API_KEY"),
+            model="gemini-2.5-flash",
+            google_api_key=os.getenv("GOOGLE_API_KEY"),
             temperature=temperature,
             max_output_tokens=max_tokens
         )

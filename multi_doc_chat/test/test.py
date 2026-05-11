@@ -15,7 +15,7 @@ load_dotenv()
 
 def test_document_ingestion_and_rag():
     try:
-        test_files = ["data/Attention_is_all_you_need.pdf"]
+        test_files = ["data/Agentic_AI.txt"]
         uploaded_files = []
 
         for file_path in test_files:

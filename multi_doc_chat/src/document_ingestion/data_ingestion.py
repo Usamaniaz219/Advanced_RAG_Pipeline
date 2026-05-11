@@ -14,6 +14,8 @@ import hashlib
 import sys
 from multi_doc_chat.utils.file_io import save_uploaded_files
 from multi_doc_chat.utils.document_ops import load_documents
+import random
+import time
 
 
 def generate_session_id()->str:
@@ -165,8 +167,24 @@ class FaissManager:
             self.vs.save_local(str(self.index_dir))
             self._save_meta()
         return len(new_docs)
-    def load_or_create(self,texts:Optional[List[str]]=None, metadatas: Optional[List[dict]] = None):
-        ## if we running first time then it will not go in this block
+    # def load_or_create(self,texts:Optional[List[str]]=None, metadatas: Optional[List[dict]] = None):
+    #     ## if we running first time then it will not go in this block
+    #     if self._exists():
+    #         self.vs = FAISS.load_local(
+    #             str(self.index_dir),
+    #             embeddings=self.emb,
+    #             allow_dangerous_deserialization=True,
+    #         )
+    #         return self.vs
+
+            # if not texts:
+        #     raise DocumentPortalException("No existing FAISS index and no data to create one", sys)
+        # self.vs = FAISS.from_texts(texts=texts, embedding=self.emb, metadatas=metadatas or [])
+        # self.vs.save_local(str(self.index_dir))
+        # return self.vs
+
+    def load_or_create(self, texts=None, metadatas=None):
+
         if self._exists():
             self.vs = FAISS.load_local(
                 str(self.index_dir),
@@ -175,12 +193,107 @@ class FaissManager:
             )
             return self.vs
 
-
         if not texts:
-            raise DocumentPortalException("No existing FAISS index and no data to create one", sys)
-        self.vs = FAISS.from_texts(texts=texts, embedding=self.emb, metadatas=metadatas or [])
+            raise DocumentPortalException("No data to create FAISS index", sys)
+
+        # 🔥 SAFE EMBEDDING (BATCHED)
+        text_embeddings = self._embed_with_rate_limit(texts)
+
+        self.vs = FAISS.from_embeddings(
+            text_embeddings=list(zip(texts, text_embeddings)),
+            embedding=self.emb,
+            metadatas=metadatas or []
+        )
+
         self.vs.save_local(str(self.index_dir))
         return self.vs
+    
+
+
+
+    def _embed_with_rate_limit(self, texts, batch_size=5, base_delay=5):
+        all_embeddings = []
+
+        # ✅ Clean inputs
+        texts = [t for t in texts if t and isinstance(t, str) and t.strip()]
+
+        for i in range(0, len(texts), batch_size):
+            batch = texts[i:i + batch_size]
+
+            retries = 5
+
+            for attempt in range(retries):
+                try:
+                    log.info(f"Embedding batch {i//batch_size + 1} | Attempt {attempt+1}")
+
+                    emb = self.emb.embed_documents(batch)
+                    all_embeddings.extend(emb)
+
+                    break  # ✅ success
+
+                except Exception as e:
+                    error_msg = str(e)
+
+                    log.error("Embedding error",
+                            batch_index=i,
+                            attempt=attempt,
+                            error=error_msg)
+
+                    # 🚨 STOP retrying if quota exceeded
+                    if "quota" in error_msg.lower() or "insufficient" in error_msg.lower():
+                        raise Exception("Quota exceeded. Please check billing/API limits.")
+
+                    # ⏳ Exponential backoff with jitter
+                    wait_time = base_delay * (2 ** attempt) + random.uniform(0, 2)
+
+                    log.warning(f"Retrying in {wait_time:.2f} seconds...")
+                    time.sleep(wait_time)
+
+            else:
+                # ❌ All retries failed
+                raise DocumentPortalException(
+                    f"Embedding failed after {retries} retries at batch {i}",
+                    sys
+                )
+
+        return all_embeddings
+    
+
+
+    # def _embed_with_rate_limit(self, texts, batch_size=5, delay=10):
+    #     all_embeddings = []
+
+    #     for i in range(0, len(texts), batch_size):
+    #         batch = texts[i:i + batch_size]
+
+    #         success = False
+    #         retries = 3
+
+    #         while not success and retries > 0:
+    #             try:
+    #                 emb = self.emb.embed_documents(batch)
+    #                 all_embeddings.extend(emb)
+    #                 success = True
+
+    #             except Exception as e:
+    #                 retries -= 1
+    #                 wait_time = 60
+    #                 log.warning("Rate limit hit, retrying...",
+    #                             remaining_retries=retries,
+    #                             wait_time=wait_time)
+    #                 time.sleep(wait_time)
+
+    #         if not success:
+    #             raise DocumentPortalException("Embedding failed after retries", sys)
+
+    #         time.sleep(delay)  # 👈 throttle requests
+
+    #     return all_embeddings
+    
+    
+
+
+    
 
 
 
