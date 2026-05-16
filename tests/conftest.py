@@ -7,6 +7,7 @@ import pathlib
 import sys
 import pytest
 
+# sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..')))
 os.environ.setdefault("PYTHONPATH", str(pathlib.Path(__file__).resolve().parents[1] / "multi_doc_chat"))
 os.environ.setdefault("GROQ_API_KEY", "dummy")
 os.environ.setdefault("GOOGLE_API_KEY", "dummy")
@@ -68,7 +69,7 @@ class _StubLLM:
 @pytest.fixture
 def stub_model_loader(monkeypatch):
     # Patch both module paths to cover imports via `utils.model_loader` and `multi_doc_chat.utils.model_loader`
-    import utils.model_loader as ml_mod
+    import multi_doc_chat.utils.model_loader as ml_mod
     from multi_doc_chat.utils import model_loader as ml_mod2
 
     class FakeApiKeyMgr:
@@ -106,7 +107,7 @@ def stub_model_loader(monkeypatch):
 
     # Also patch the already-imported symbols used in modules under test
     import multi_doc_chat.src.document_ingestion.data_ingestion as di
-    import multi_doc_chat.src.document_chat.retrieval as r
+    import multi_doc_chat.src.document_chat.reteriver as r
     monkeypatch.setattr(di, "ModelLoader", FakeModelLoader)
     monkeypatch.setattr(r, "ModelLoader", FakeModelLoader)
     yield FakeModelLoader
@@ -131,7 +132,7 @@ def stub_ingestor(monkeypatch):
 
 @pytest.fixture
 def stub_rag(monkeypatch):
-    import multi_doc_chat.src.document_chat.retrieval as r
+    import multi_doc_chat.src.document_chat.reteriver as r
 
     class FakeRAG:
         def __init__(self, session_id=None, retriever=None):

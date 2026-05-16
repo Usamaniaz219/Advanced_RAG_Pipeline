@@ -1,8 +1,15 @@
 import pathlib
 import pytest
 
-from multi_doc_chat.src.document_chat.retrieval import ConversationalRAG
-from exception.custom_exception import DocumentPortalException
+import sys
+import os
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..')))
+
+from multi_doc_chat.src.document_chat.reteriver import ConversationalRAG
+from multi_doc_chat.exception.custom_exception import DocumentPortalException
+
+from tests import conftest
 
 
 def test_conversationalrag_error_handling(tmp_dirs, stub_model_loader):

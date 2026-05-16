@@ -1,13 +1,18 @@
 import pathlib
 import pytest
-from langchain.schema import Document
+from langchain_classic.schema import Document
+# print("file name",__file__)
+
+import os
+import sys
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..')))
 
 from multi_doc_chat.src.document_ingestion.data_ingestion import (
     generate_session_id,
     ChatIngestor,
     FaissManager,
 )
-
 
 def test_generate_session_id_format_and_uniqueness():
     a = generate_session_id()
