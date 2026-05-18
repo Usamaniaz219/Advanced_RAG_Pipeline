@@ -11,7 +11,7 @@ on:
 env:
   AWS_REGION: eu-north-1
   ECR_REPOSITORY: llmopsrepolive
-  ECS_SERVICE: llmops-live-service
+  ECS_SERVICE: llmopstdlive-service-zk2edbrz
   ECS_CLUSTER: llmops-cluster
   ECS_TASK_DEFINITION: .github/workflows/task_defination.json
   CONTAINER_NAME: llmops-live-container
