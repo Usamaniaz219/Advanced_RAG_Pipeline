@@ -31,7 +31,7 @@ COPY . .
 EXPOSE 8080
 
 # Run FastAPI with uvicorn
-CMD ["uvicorn", "main:app", "--host", "127.0.0.1", "--port", "8080", "--reload"]
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8080", "--reload"]
 
 # Replace last CMD in prod
 #CMD ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8080", "--workers", "4"]
