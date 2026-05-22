@@ -1,25 +1,24 @@
 python-dotenv==1.1.1
-structlog
+structlog==24.4.0
 
 langchain==0.3.27
-langchain-classic==1.0.3
-langchain-classic==0.3.0
+langchain-community==0.3.27
 langchain-core==0.3.72
+langchain-classic==0.3.0
 
 langchain-groq==0.3.6
 langchain-google-genai==2.1.8
-langchain-openai==0.2.10
+langchain-openai==0.3.28
 
 docx2txt==0.9
 ipykernel==6.30.0
 python-multipart==0.0.20
-faiss-cpu
-
+faiss-cpu==1.11.0
 
 fastapi==0.115.6
 uvicorn==0.32.1
 Jinja2==3.1.4
 
-langsmith
-openai
-pandas
+langsmith==0.4.8
+openai==1.99.9
+pandas==2.3.1
