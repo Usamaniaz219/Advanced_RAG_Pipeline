@@ -3,7 +3,7 @@ structlog
 
 langchain==0.3.27
 langchain-classic==1.0.3
-langchain-community==0.3.27
+langchain-classic==0.3.0
 langchain-core==0.3.72
 
 langchain-groq==0.3.6
