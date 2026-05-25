@@ -28,8 +28,8 @@
         ],
         "secrets": [
           {
-            "name": "apikeyliveclass",
-            "valueFrom": "arn:aws:secretsmanager:eu-north-1:560918790507:secret:apiliveclass-ddHTNs"
+            "name": "GOOGLE_API_KEY",
+            "valueFrom": "arn:aws:secretsmanager:eu-north-1:560918790507:secret:GOOGLE_API_KEY-2hkeVD"
           }
         ],
         "logConfiguration": {
