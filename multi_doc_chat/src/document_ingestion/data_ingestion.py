@@ -13,9 +13,12 @@ from datetime import datetime
 import hashlib
 import sys
 from multi_doc_chat.utils.file_io import save_uploaded_files
-from multi_doc_chat.utils.document_ops import load_documents
+# from multi_doc_chat.utils.document_ops import load_documents
+from multi_doc_chat.utils.docling_processor import create_docling_converter, load_documents
 import random
 import time
+import os
+from multi_doc_chat.utils.hybrid_chunking import DocumentProcessor
 
 
 def generate_session_id()->str:
@@ -61,11 +64,11 @@ class ChatIngestor:
             return d
         return base 
     
-    def _split(self, docs: List[Document], chunk_size=1000, chunk_overlap=200) -> List[Document]:
-        splitter = RecursiveCharacterTextSplitter(chunk_size=chunk_size, chunk_overlap=chunk_overlap)
-        chunks = splitter.split_documents(docs)
-        log.info("Documents split", chunks=len(chunks), chunk_size=chunk_size, overlap=chunk_overlap)
-        return chunks
+    # def _split(self, docs: List[Document], chunk_size=1000, chunk_overlap=200) -> List[Document]:
+    #     splitter = RecursiveCharacterTextSplitter(chunk_size=chunk_size, chunk_overlap=chunk_overlap)
+    #     chunks = splitter.split_documents(docs)
+    #     log.info("Documents split", chunks=len(chunks), chunk_size=chunk_size, overlap=chunk_overlap)
+    #     return chunks
     
     def built_retriver( self,
         uploaded_files: Iterable,
@@ -78,11 +81,31 @@ class ChatIngestor:
         lambda_mult: float = 0.5):
         try:
             paths = save_uploaded_files(uploaded_files, self.temp_dir)
+            models_dir = os.getenv("DOCLING_SERVE_ARTIFACTS_PATH", "./docling_models")
+            models_path = Path(models_dir)
+
+            # 2. Make sure the directory structure exists
+            models_path.mkdir(parents=True, exist_ok=True)
+
+            # 3. Check if the directory is empty
+            is_empty = not any(models_path.iterdir())
+            if is_empty:
+                log.info(f"📥 First-time run detected. Models will be downloaded into: {models_path.resolve()}")
+            else:
+                log.info(f"✅ Existing models detected in: {models_path.resolve()}. Skipping download step.")
+
+            converter = create_docling_converter(
+                artifacts_path=str(models_path.resolve()), 
+                accurate_tables=True
+            )
+            
             docs = load_documents(paths)
             if not docs:
                 raise ValueError("No valid documents loaded")
 
-            chunks = self._split(docs, chunk_size=chunk_size, chunk_overlap=chunk_overlap)
+            # chunks = self._split(docs, chunk_size=chunk_size, chunk_overlap=chunk_overlap)
+            processor = DocumentProcessor()
+            chunks = processor.process_html_content(raw_html_docs=docs,chunk_size=1000, chunk_overlap=150)
 
             ## FAISS manager very very important class for the docchat
             fm = FaissManager(self.faiss_dir, self.model_loader)
@@ -167,22 +190,7 @@ class FaissManager:
             self.vs.save_local(str(self.index_dir))
             self._save_meta()
         return len(new_docs)
-    # def load_or_create(self,texts:Optional[List[str]]=None, metadatas: Optional[List[dict]] = None):
-    #     ## if we running first time then it will not go in this block
-    #     if self._exists():
-    #         self.vs = FAISS.load_local(
-    #             str(self.index_dir),
-    #             embeddings=self.emb,
-    #             allow_dangerous_deserialization=True,
-    #         )
-    #         return self.vs
-
-            # if not texts:
-        #     raise DocumentPortalException("No existing FAISS index and no data to create one", sys)
-        # self.vs = FAISS.from_texts(texts=texts, embedding=self.emb, metadatas=metadatas or [])
-        # self.vs.save_local(str(self.index_dir))
-        # return self.vs
-
+   
     def load_or_create(self, texts=None, metadatas=None):
 
         if self._exists():
@@ -208,9 +216,6 @@ class FaissManager:
         self.vs.save_local(str(self.index_dir))
         return self.vs
     
-
-
-
     def _embed_with_rate_limit(self, texts, batch_size=5, base_delay=5):
         all_embeddings = []
 
@@ -260,36 +265,7 @@ class FaissManager:
     
 
 
-    # def _embed_with_rate_limit(self, texts, batch_size=5, delay=10):
-    #     all_embeddings = []
 
-    #     for i in range(0, len(texts), batch_size):
-    #         batch = texts[i:i + batch_size]
-
-    #         success = False
-    #         retries = 3
-
-    #         while not success and retries > 0:
-    #             try:
-    #                 emb = self.emb.embed_documents(batch)
-    #                 all_embeddings.extend(emb)
-    #                 success = True
-
-    #             except Exception as e:
-    #                 retries -= 1
-    #                 wait_time = 60
-    #                 log.warning("Rate limit hit, retrying...",
-    #                             remaining_retries=retries,
-    #                             wait_time=wait_time)
-    #                 time.sleep(wait_time)
-
-    #         if not success:
-    #             raise DocumentPortalException("Embedding failed after retries", sys)
-
-    #         time.sleep(delay)  # 👈 throttle requests
-
-    #     return all_embeddings
-    
     
 
 
