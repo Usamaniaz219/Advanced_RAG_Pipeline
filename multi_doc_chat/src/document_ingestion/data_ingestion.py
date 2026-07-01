@@ -13,12 +13,12 @@ from datetime import datetime
 import hashlib
 import sys
 from multi_doc_chat.utils.file_io import save_uploaded_files
-# from multi_doc_chat.utils.document_ops import load_documents
 from multi_doc_chat.utils.docling_processor import create_docling_converter, load_documents
 import random
 import time
 import os
 from multi_doc_chat.utils.hybrid_chunking import DocumentProcessor
+from langchain_milvus import Milvus
 
 
 def generate_session_id()->str:
@@ -64,11 +64,6 @@ class ChatIngestor:
             return d
         return base 
     
-    # def _split(self, docs: List[Document], chunk_size=1000, chunk_overlap=200) -> List[Document]:
-    #     splitter = RecursiveCharacterTextSplitter(chunk_size=chunk_size, chunk_overlap=chunk_overlap)
-    #     chunks = splitter.split_documents(docs)
-    #     log.info("Documents split", chunks=len(chunks), chunk_size=chunk_size, overlap=chunk_overlap)
-    #     return chunks
     
     def built_retriver( self,
         uploaded_files: Iterable,
@@ -108,18 +103,17 @@ class ChatIngestor:
             chunks = processor.process_html_content(raw_html_docs=docs,chunk_size=1000, chunk_overlap=150)
 
             ## FAISS manager very very important class for the docchat
-            fm = FaissManager(self.faiss_dir, self.model_loader)
+            # fm = FaissManager(self.faiss_dir, self.model_loader)
 
-            texts = [c.page_content for c in chunks]
-            metas = [c.metadata for c in chunks]
+            milvus_manager = MilvusManager(uri="http://localhost:19530",model_loader=self.model_loader)
 
             try:
-                vs = fm.load_or_create(texts=texts, metadatas=metas)
+                vs = milvus_manager.load_or_create()
             except Exception:
-                vs = fm.load_or_create(texts=texts, metadatas=metas)
+                vs = milvus_manager.load_or_create()
 
-            added = fm.add_documents(chunks)
-            log.info("FAISS index updated", added=added, index=str(self.faiss_dir))
+            added = milvus_manager.add_documents(chunks)
+            log.info("Milvus collection updated",added=added)
 
             # Configure search parameters based on search type
             search_kwargs = {"k": k}
@@ -137,140 +131,97 @@ class ChatIngestor:
             raise DocumentPortalException("Failed to build retriever", e) from e
 
             
-class FaissManager:
-    def __init__(self, index_dir: Path, model_loader: Optional[ModelLoader] = None):
-        self.index_dir = Path(index_dir)
-        self.index_dir.mkdir(parents=True, exist_ok=True)
+class MilvusManager:
 
-        self.meta_path = self.index_dir / "ingested_meta.json"
-        self._meta: Dict[str, Any] = {"rows": {}} ## this is dict of rows
+    COLLECTION_NAME = "documents"
 
-        if self.meta_path.exists():
-            try:
-                self._meta = json.loads(self.meta_path.read_text(encoding="utf-8")) or {"rows": {}} # load it if alrady there
-            except Exception:
-                self._meta = {"rows": {}} # init the empty one if dones not exists
-
+    def __init__(self,uri: str,model_loader: Optional[ModelLoader] = None,):
+        self.uri = uri
 
         self.model_loader = model_loader or ModelLoader()
-        self.emb = self.model_loader.load_embeddings()
-        self.vs: Optional[FAISS] = None
 
-    def _exists(self)-> bool:
-        return (self.index_dir / "index.faiss").exists() and (self.index_dir / "index.pkl").exists()
+        self.emb = self.model_loader.load_embeddings()
+
+        self.vs: Optional[Milvus] = None
+
 
     @staticmethod
-    def _fingerprint(text: str, md: Dict[str, Any]) -> str:
-        src = md.get("source") or md.get("file_path")
-        rid = md.get("row_id")
-        if src is not None:
-            return f"{src}::{'' if rid is None else rid}"
-        return hashlib.sha256(text.encode("utf-8")).hexdigest()
-    
-    def _save_meta(self):
-        self.meta_path.write_text(json.dumps(self._meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    def _fingerprint(text: str,metadata: Dict[str, Any]) -> str:
 
-    def add_documents(self,docs: List[Document]):
+        source = metadata.get("source", "")
 
-        if self.vs is None:
-            raise RuntimeError("Call load_or_create() before add_documents_idempotent().")
+        page = metadata.get("page", 0)
 
-        new_docs: List[Document] = []
+        section = metadata.get("section", "")
 
-        for d in docs:
+        return hashlib.sha256(f"{source}:{page}:{section}:{text}".encode()).hexdigest()
 
-            key = self._fingerprint(d.page_content, d.metadata or {})
-            if key in self._meta["rows"]:
-                continue
-            self._meta["rows"][key] = True
-            new_docs.append(d)
 
-        if new_docs:
-            self.vs.add_documents(new_docs)
-            self.vs.save_local(str(self.index_dir))
-            self._save_meta()
-        return len(new_docs)
-   
-    def load_or_create(self, texts=None, metadatas=None):
+    def _prepare_document(self,doc: Document) -> Document:
 
-        if self._exists():
-            self.vs = FAISS.load_local(
-                str(self.index_dir),
-                embeddings=self.emb,
-                allow_dangerous_deserialization=True,
-            )
+        md = doc.metadata or {}
+
+        doc.metadata = {
+
+            "id": self._fingerprint(
+                doc.page_content,
+                md
+            ),
+
+            "filename":
+                Path(md.get("source", "")).name,
+
+            "source":
+                md.get("source", ""),
+
+            "document_type":
+                md.get(
+                    "document_type",
+                    "general"
+                ),
+
+            "section":
+                md.get("section", ""),
+
+            "subsection":
+                md.get("subsection", ""),
+
+            "page":
+                md.get("page", 0),
+
+            "extension":
+                Path(
+                    md.get("source", "")
+                ).suffix.lower()
+        }
+
+        return doc
+
+
+    def load_or_create(self):
+
+        if self.vs is not None:
             return self.vs
 
-        if not texts:
-            raise DocumentPortalException("No data to create FAISS index", sys)
+        self.vs = Milvus(embedding_function=self.emb,collection_name=self.COLLECTION_NAME,connection_args={
+                "uri": self.uri
+            },
 
-        # 🔥 SAFE EMBEDDING (BATCHED)
-        text_embeddings = self._embed_with_rate_limit(texts)
-
-        self.vs = FAISS.from_embeddings(
-            text_embeddings=list(zip(texts, text_embeddings)),
-            embedding=self.emb,
-            metadatas=metadatas or []
+            auto_id=False,
         )
 
-        self.vs.save_local(str(self.index_dir))
         return self.vs
-    
-    def _embed_with_rate_limit(self, texts, batch_size=5, base_delay=5):
-        all_embeddings = []
-
-        # ✅ Clean inputs
-        texts = [t for t in texts if t and isinstance(t, str) and t.strip()]
-
-        for i in range(0, len(texts), batch_size):
-            batch = texts[i:i + batch_size]
-
-            retries = 5
-
-            for attempt in range(retries):
-                try:
-                    log.info(f"Embedding batch {i//batch_size + 1} | Attempt {attempt+1}")
-
-                    emb = self.emb.embed_documents(batch)
-                    all_embeddings.extend(emb)
-
-                    break  # ✅ success
-
-                except Exception as e:
-                    error_msg = str(e)
-
-                    log.error("Embedding error",
-                            batch_index=i,
-                            attempt=attempt,
-                            error=error_msg)
-
-                    # 🚨 STOP retrying if quota exceeded
-                    if "quota" in error_msg.lower() or "insufficient" in error_msg.lower():
-                        raise Exception("Quota exceeded. Please check billing/API limits.")
-
-                    # ⏳ Exponential backoff with jitter
-                    wait_time = base_delay * (2 ** attempt) + random.uniform(0, 2)
-
-                    log.warning(f"Retrying in {wait_time:.2f} seconds...")
-                    time.sleep(wait_time)
-
-            else:
-                # ❌ All retries failed
-                raise DocumentPortalException(
-                    f"Embedding failed after {retries} retries at batch {i}",
-                    sys
-                )
-
-        return all_embeddings
-    
 
 
+    def add_documents(self,docs: List[Document]) -> int:
 
-    
+        if self.vs is None:
+            raise RuntimeError(
+                "Call load_or_create() first."
+            )
 
+        prepared_docs = [self._prepare_document(doc) for doc in docs]
 
-    
+        self.vs.add_documents(prepared_docs)
 
-
-
-
+        return len(prepared_docs)
