@@ -11,9 +11,15 @@ from langchain_community.vectorstores import FAISS
 from multi_doc_chat.utils.model_loader import ModelLoader
 from multi_doc_chat.exception.custom_exception import DocumentPortalException
 from multi_doc_chat.logger import GLOBAL_LOGGER as log
-from multi_doc_chat.prompts.prompt_library import PROMPT_REGISTRY
+# from multi_doc_chat.prompts.prompt_library import PROMPT_REGISTRY
+from multi_doc_chat.prompts.prompt_library import get_prompt, get_prompt_metadata, PROMPT_MANAGER
 from multi_doc_chat.model.models import PromptType, ChatAnswer
 from pydantic import ValidationError
+from multi_doc_chat.src.document_ingestion.data_ingestion import MilvusManager
+from langchain_classic.retrievers.contextual_compression import ContextualCompressionRetriever
+from langchain_classic.retrievers.document_compressors import CrossEncoderReranker
+from langchain_community.cross_encoders import HuggingFaceCrossEncoder
+
 
 
 class ConversationalRAG:
@@ -32,13 +38,16 @@ class ConversationalRAG:
 
             # Load LLM and prompts once
             self.llm = self._load_llm()
-            self.contextualize_prompt: ChatPromptTemplate = PROMPT_REGISTRY[
-                PromptType.CONTEXTUALIZE_QUESTION.value
-            ]
+            # Load reranker only once
+            self.reranker = self._load_reranker()
+             # Load prompts from Prompt Manager
+            self.contextualize_prompt: ChatPromptTemplate = get_prompt(
+                    "query_rewriter"
+                )
 
-            self.qa_prompt: ChatPromptTemplate = PROMPT_REGISTRY[
-                PromptType.CONTEXT_QA.value
-            ]
+            self.qa_prompt: ChatPromptTemplate = get_prompt(
+                    "answer_generator"
+                )
 
             self.retriever = retriever
             self.chain = None
@@ -51,66 +60,64 @@ class ConversationalRAG:
             raise DocumentPortalException("Initialization error in ConversationalRAG", sys)
         
 
-    def load_retriever_from_faiss(
-        self,
-        index_path: str,
-        k: int = 5,
-        index_name: str = "index",
-        search_type: str = "mmr",
-        fetch_k: int = 20,
-        lambda_mult: float = 0.5,
-        search_kwargs: Optional[Dict[str, Any]] = None):
-
+    def load_retriever_from_milvus(self,uri: str = "http://localhost:19530",collection_name: str = "documents",
+        k: int = 5,search_type: str = "mmr",fetch_k: int = 20,lambda_mult: float = 0.5,search_kwargs: Optional[Dict[str, Any]] = None,):
         """
-        Load FAISS vectorstore from disk and build retriever + LCEL chain.
-        
+        Connect to an existing Milvus collection and build a retriever.
+
         Args:
-            index_path: Path to FAISS index directory
-            k: Number of documents to return
-            index_name: Name of the index file
-            search_type: Type of search ("similarity", "mmr", "similarity_score_threshold")
-            fetch_k: Number of documents to fetch before MMR re-ranking (only for MMR)
-            lambda_mult: Diversity parameter for MMR (0=max diversity, 1=max relevance)
-            search_kwargs: Custom search kwargs (overrides other parameters if provided)
+            uri: Milvus server URI.
+            collection_name: Name of the Milvus collection.
+            k: Number of documents to retrieve.
+            search_type: similarity | mmr | similarity_score_threshold
+            fetch_k: Number of documents fetched before MMR re-ranking.
+            lambda_mult: Diversity parameter for MMR.
+            search_kwargs: Optional custom search kwargs.
         """
 
         try:
-            if not os.path.isdir(index_path):
-                raise FileNotFoundError(f"FAISS index directory not found: {index_path}")
-            
-            embeddings = ModelLoader().load_embeddings()
-            vectorstore = FAISS.load_local(
-                index_path,
-                embeddings,
-                index_name=index_name,
-                allow_dangerous_deserialization=True,  # ok if you trust the index
-            )
+
+            model_loader = ModelLoader()
+
+            milvus_manager = MilvusManager(uri=uri,model_loader=model_loader)
+
+            vectorstore = milvus_manager.load_or_create()
+
             if search_kwargs is None:
+
                 search_kwargs = {"k": k}
+
                 if search_type == "mmr":
                     search_kwargs["fetch_k"] = fetch_k
                     search_kwargs["lambda_mult"] = lambda_mult
-            
-            self.retriever = vectorstore.as_retriever(
-                search_type=search_type, search_kwargs=search_kwargs
-            )
+
+            self.base_retriever = vectorstore.as_retriever(search_type=search_type,search_kwargs=search_kwargs)
+            self.retriever = ContextualCompressionRetriever(base_compressor=self.reranker,base_retriever=self.base_retriever)
             self._build_lcel_chain()
+
             log.info(
-                "FAISS retriever loaded successfully",
-                index_path=index_path,
-                index_name=index_name,
+                "Milvus retriever loaded successfully",
+                collection_name=collection_name,
                 search_type=search_type,
                 k=k,
                 fetch_k=fetch_k if search_type == "mmr" else None,
                 lambda_mult=lambda_mult if search_type == "mmr" else None,
                 session_id=self.session_id,
             )
+
             return self.retriever
-        
 
         except Exception as e:
-            log.error("Failed to load retriever from FAISS", error=str(e))
-            raise DocumentPortalException("Loading error in ConversationalRAG", sys)
+
+            log.error(
+                "Failed to load retriever from Milvus",
+                error=str(e),
+            )
+
+            raise DocumentPortalException(
+                "Loading error in ConversationalRAG",
+                e,
+            ) from e
         
     def invoke(self, user_input: str, chat_history: Optional[List[BaseMessage]] = None) -> str:
         """Invoke LCEL the pipeline."""
@@ -164,6 +171,27 @@ class ConversationalRAG:
         except Exception as e:
             log.error("Failed to load LLM", error=str(e))
             raise DocumentPortalException("LLM loading error in ConversationalRAG", sys)
+        
+    def _load_reranker(self):
+        """
+        Load the CrossEncoder reranker once and reuse it.
+
+        Returns:
+            CrossEncoderReranker
+        """
+        try:
+            cross_encoder = HuggingFaceCrossEncoder(model_name="BAAI/bge-reranker-v2-m3")
+
+            reranker = CrossEncoderReranker(model=cross_encoder,top_n=5)
+
+            log.info("CrossEncoder reranker loaded successfully",session_id=self.session_id,)
+
+            return reranker
+
+        except Exception as e:
+            log.error("Failed to load reranker",error=str(e),session_id=self.session_id,)
+
+            raise DocumentPortalException("Failed to load reranker",sys,)
         
     @staticmethod
     def _format_docs(docs) -> str:

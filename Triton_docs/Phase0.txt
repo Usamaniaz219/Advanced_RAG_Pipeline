@@ -1,0 +1,522 @@
+Excellent choice. **Phase 0** is the most important phase because if the boundaries are wrong, migrating to Triton later becomes painful. At this stage, **we will not write any Triton code**. We will only analyze the existing FastAPI project and identify what belongs where.
+
+The deliverable of Phase 0 is a **clean architecture document** and a dependency map.
+
+---
+
+# Phase 0 — Domain Analysis & Responsibility Separation
+
+## Goal
+
+Understand **every component** in the existing project and answer one question:
+
+> "Who should own this responsibility?"
+
+At the end of this phase, every piece of code will be assigned to one of three layers:
+
+1. **Gateway (FastAPI)**
+2. **Inference Layer (Future Triton)**
+3. **Infrastructure Layer (Milvus, storage, etc.)**
+
+No code changes yet.
+
+---
+
+# Step 1 — Inventory the Current Project
+
+Start by listing every module.
+
+Based on the code you shared:
+
+```text
+main.py
+│
+├── FastAPI Routes
+│     ├── /upload
+│     ├── /chat
+│     └── /health
+│
+├── ChatIngestor
+│
+├── ConversationalRAG
+│
+├── GuardrailsService
+│
+├── Session Store
+│
+├── Templates
+│
+└── Milvus
+```
+
+### Task
+
+Create a document named:
+
+```text
+docs/architecture/current_system.md
+```
+
+---
+
+Document every module.
+
+Example:
+
+| Module            | Responsibility            | Type           |
+| ----------------- | ------------------------- | -------------- |
+| Upload API        | Receive files             | API            |
+| Chat API          | Chat endpoint             | API            |
+| ChatIngestor      | Parse and index documents | Business Logic |
+| ConversationalRAG | Retrieval pipeline        | Business Logic |
+| Guardrails        | Safety                    | Business Logic |
+| Milvus            | Vector database           | Infrastructure |
+| Session Memory    | Conversation state        | Infrastructure |
+
+---
+
+# Step 2 — Draw the Current Request Flow
+
+Today your upload request looks like
+
+```text
+Browser
+    │
+    ▼
+FastAPI
+    │
+    ▼
+UploadFile
+    │
+    ▼
+ChatIngestor
+    │
+    ▼
+Chunk Documents
+    │
+    ▼
+Embedding Model
+    │
+    ▼
+Milvus
+```
+
+---
+
+Chat flow
+
+```text
+Browser
+    │
+    ▼
+FastAPI
+    │
+    ▼
+History
+    │
+    ▼
+Guardrails
+    │
+    ▼
+ConversationalRAG
+    │
+    ▼
+Retriever
+    │
+    ▼
+LLM
+```
+
+---
+
+# Step 3 — Find Every AI Model
+
+This is the most important exercise.
+
+Search your project for
+
+```
+SentenceTransformer
+
+transformers
+
+AutoModel
+
+AutoTokenizer
+
+CrossEncoder
+
+torch.load
+
+pipeline(
+
+onnxruntime
+
+torch.nn.Module
+```
+
+Create a table.
+
+Example
+
+| Model         | Framework            | Location          |
+| ------------- | -------------------- | ----------------- |
+| Embedding     | SentenceTransformers | ChatIngestor      |
+| Cross Encoder | HuggingFace          | ConversationalRAG |
+| LLM           | OpenAI               | Guardrails        |
+| OCR           | PyTorch              | OCR Module        |
+
+Only **models** will eventually move to Triton.
+
+---
+
+# Step 4 — Find Business Logic
+
+Business logic must stay in FastAPI.
+
+Examples from your project
+
+```
+session_id generation
+
+history management
+
+upload validation
+
+HTTPException
+
+Guardrails
+
+routing
+
+prompt construction
+
+retrieval logic
+```
+
+Create another table.
+
+| Component  | Keep?   |
+| ---------- | ------- |
+| Session    | FastAPI |
+| Upload     | FastAPI |
+| History    | FastAPI |
+| Prompt     | FastAPI |
+| Guardrails | FastAPI |
+
+---
+
+# Step 5 — Find Infrastructure
+
+Infrastructure is never Triton.
+
+Examples
+
+```
+Milvus
+
+Redis
+
+Postgres
+
+S3
+
+Filesystem
+
+FAISS
+
+Logging
+```
+
+Table
+
+| Component | Future Location |
+| --------- | --------------- |
+| Milvus    | Infrastructure  |
+| FAISS     | Infrastructure  |
+| Logs      | Infrastructure  |
+
+---
+
+# Step 6 — Detect Tight Coupling
+
+Open every major class.
+
+For example
+
+```
+ChatIngestor
+```
+
+Ask
+
+Does it
+
+```
+Read files?
+
+↓
+
+Split?
+
+↓
+
+Generate embeddings?
+
+↓
+
+Write Milvus?
+```
+
+If yes
+
+it has **multiple responsibilities**.
+
+Draw it.
+
+```text
+ChatIngestor
+
+Read Files
+
+Split
+
+Embedding
+
+Milvus
+```
+
+Eventually
+
+```text
+Document Loader
+
+↓
+
+Document Splitter
+
+↓
+
+Embedding Service
+
+↓
+
+Vector Store
+```
+
+Each becomes independent.
+
+Repeat for
+
+```
+ConversationalRAG
+
+Guardrails
+
+Retriever
+
+OCR
+
+etc.
+```
+
+---
+
+# Step 7 — Dependency Graph
+
+Draw dependency arrows.
+
+Example
+
+```text
+Chat API
+      │
+      ▼
+Guardrails
+      │
+      ▼
+ConversationalRAG
+      │
+      ▼
+Retriever
+      │
+      ▼
+Embedding Model
+      │
+      ▼
+Milvus
+```
+
+You'll later replace only
+
+```text
+Embedding Model
+```
+
+with
+
+```text
+Triton Client
+```
+
+Everything else stays.
+
+---
+
+# Step 8 — Classify Every Function
+
+Every function belongs to one category.
+
+Example
+
+| Function            | Category       |
+| ------------------- | -------------- |
+| upload()            | API            |
+| chat()              | API            |
+| built_retriever()   | Business       |
+| invoke()            | Business       |
+| embed_documents()   | AI             |
+| rerank()            | AI             |
+| similarity_search() | Infrastructure |
+
+---
+
+# Step 9 — Define Future Boundaries
+
+Don't implement.
+
+Only write boundaries.
+
+## Gateway
+
+Responsible for
+
+```
+HTTP
+
+Authentication
+
+Validation
+
+Session
+
+History
+
+Business Logic
+
+Guardrails
+
+RAG
+```
+
+---
+
+## Triton
+
+Responsible for
+
+```
+Embedding
+
+Cross Encoder
+
+OCR
+
+Classifier
+
+NER
+
+Image Models
+```
+
+---
+
+## Infrastructure
+
+Responsible for
+
+```
+Milvus
+
+Redis
+
+Postgres
+
+Storage
+
+Logging
+
+Monitoring
+```
+
+---
+
+# Step 10 — Produce the Architecture Specification
+
+At the end of Phase 0 you should have a document like
+
+```text
+Gateway
+
+↓
+
+Embedding Service
+
+↓
+
+Inference Client
+
+↓
+
+Triton
+
+↓
+
+Embedding Vector
+
+↓
+
+Milvus
+
+↓
+
+Retriever
+
+↓
+
+LLM
+
+↓
+
+Browser
+```
+
+No implementation.
+
+Only architecture.
+
+---
+
+# Deliverables of Phase 0
+
+By the end of this phase, you should have:
+
+1. **Current Architecture Diagram** – How requests flow today.
+2. **Component Inventory** – Every module categorized as API, Business Logic, AI Model, or Infrastructure.
+3. **Dependency Graph** – Which components depend on which.
+4. **AI Model Inventory** – Every model identified with its framework and current location.
+5. **Boundary Definition** – Clear ownership for Gateway, Triton, and Infrastructure.
+6. **Migration Candidates** – A prioritized list of components that will eventually move to Triton (for example: embeddings first, then reranker, then OCR).
+
+---
+
+## Success Criteria
+
+You are ready for **Phase 1** only if you can answer these questions confidently:
+
+* Which classes are pure orchestration and should remain in FastAPI?
+* Which classes directly execute neural network inference?
+* Which components only provide infrastructure services (Milvus, storage, databases)?
+* If the embedding implementation changes from `SentenceTransformer` to Triton, exactly **which files** should change—and, equally importantly, which files should remain untouched?
+
+If the answer to the last question is "only the embedding service implementation," then your architecture has the right separation of concerns and you're ready to begin the implementation phase.
