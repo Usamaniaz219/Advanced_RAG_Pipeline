@@ -6,19 +6,15 @@ from typing import List, Optional, Dict, Any
 from langchain_core.messages import BaseMessage
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
-from langchain_community.vectorstores import FAISS
 
-from multi_doc_chat.utils.model_loader import ModelLoader
+from multi_doc_chat.utils.model_loader import ModelLoader, load_reranker, milvus_uri
 from multi_doc_chat.exception.custom_exception import DocumentPortalException
 from multi_doc_chat.logger import GLOBAL_LOGGER as log
-# from multi_doc_chat.prompts.prompt_library import PROMPT_REGISTRY
-from multi_doc_chat.prompts.prompt_library import get_prompt, get_prompt_metadata, PROMPT_MANAGER
-from multi_doc_chat.model.models import PromptType, ChatAnswer
+from multi_doc_chat.prompts.prompt_library import get_prompt
+from multi_doc_chat.model.models import ChatAnswer
 from pydantic import ValidationError
-from multi_doc_chat.src.document_ingestion.data_ingestion import MilvusManager
+from multi_doc_chat.src.document_ingestion.data_ingestion import MilvusManager, session_filter
 from langchain_classic.retrievers.contextual_compression import ContextualCompressionRetriever
-from langchain_classic.retrievers.document_compressors import CrossEncoderReranker
-from langchain_community.cross_encoders import HuggingFaceCrossEncoder
 
 
 
@@ -27,14 +23,15 @@ class ConversationalRAG:
     LCEL-based Conversational RAG with lazy retriever initialization.
 
     Usage:
-        rag = ConversationalRAG(session_id="abc")
-        rag.load_retriever_from_faiss(index_path="faiss_index/abc", k=5, index_name="index")
+        rag = ConversationalRAG(session_id="session_20260101_120000_ab12cd34")
+        rag.load_retriever_from_milvus()
         answer = rag.invoke("What is ...?", chat_history=[])
     """
     
     def __init__(self, session_id: Optional[str], retriever=None):
         try:
             self.session_id = session_id
+            self.model_loader = ModelLoader()
 
             # Load LLM and prompts once
             self.llm = self._load_llm()
@@ -60,14 +57,14 @@ class ConversationalRAG:
             raise DocumentPortalException("Initialization error in ConversationalRAG", sys)
         
 
-    def load_retriever_from_milvus(self,uri: str = "http://localhost:19530",collection_name: str = "documents",
-        k: int = 5,search_type: str = "mmr",fetch_k: int = 20,lambda_mult: float = 0.5,search_kwargs: Optional[Dict[str, Any]] = None,):
+    def load_retriever_from_milvus(self, uri: Optional[str] = None, collection_name: Optional[str] = None,
+        k: int = 5, search_type: str = "mmr", fetch_k: int = 20, lambda_mult: float = 0.5, search_kwargs: Optional[Dict[str, Any]] = None,):
         """
-        Connect to an existing Milvus collection and build a retriever.
+        Connect to the Milvus collection and build a retriever limited to this session's documents.
 
         Args:
-            uri: Milvus server URI.
-            collection_name: Name of the Milvus collection.
+            uri: Milvus server URI (default: MILVUS_URI env var, then config).
+            collection_name: Milvus collection (default: vector_store.collection_name in config).
             k: Number of documents to retrieve.
             search_type: similarity | mmr | similarity_score_threshold
             fetch_k: Number of documents fetched before MMR re-ranking.
@@ -77,9 +74,11 @@ class ConversationalRAG:
 
         try:
 
-            model_loader = ModelLoader()
-
-            milvus_manager = MilvusManager(uri=uri,model_loader=model_loader)
+            milvus_manager = MilvusManager(
+                uri=uri or milvus_uri(self.model_loader.config),
+                model_loader=self.model_loader,
+                collection_name=collection_name,
+            )
 
             vectorstore = milvus_manager.load_or_create()
 
@@ -91,13 +90,16 @@ class ConversationalRAG:
                     search_kwargs["fetch_k"] = fetch_k
                     search_kwargs["lambda_mult"] = lambda_mult
 
+            # Only ever search the documents uploaded in this session.
+            search_kwargs["expr"] = session_filter(self.session_id)
+
             self.base_retriever = vectorstore.as_retriever(search_type=search_type,search_kwargs=search_kwargs)
             self.retriever = ContextualCompressionRetriever(base_compressor=self.reranker,base_retriever=self.base_retriever)
             self._build_lcel_chain()
 
             log.info(
                 "Milvus retriever loaded successfully",
-                collection_name=collection_name,
+                collection_name=milvus_manager.collection_name,
                 search_type=search_type,
                 k=k,
                 fetch_k=fetch_k if search_type == "mmr" else None,
@@ -125,7 +127,7 @@ class ConversationalRAG:
         try:
             if self.chain is None:
                 raise DocumentPortalException(
-                    "RAG chain not initialized. Call load_retriever_from_faiss() before invoke().", sys
+                    "RAG chain not initialized. Call load_retriever_from_milvus() before invoke().", sys
                 )
             
             chat_history = chat_history or []
@@ -163,7 +165,7 @@ class ConversationalRAG:
 
     def _load_llm(self):
         try:
-            llm = ModelLoader().load_llm()
+            llm = self.model_loader.load_llm()
             if not llm:
                 raise ValueError("LLM could not be loaded")
             log.info("LLM loaded successfully", session_id=self.session_id)
@@ -180,9 +182,11 @@ class ConversationalRAG:
             CrossEncoderReranker
         """
         try:
-            cross_encoder = HuggingFaceCrossEncoder(model_name="BAAI/bge-reranker-v2-m3")
-
-            reranker = CrossEncoderReranker(model=cross_encoder,top_n=5)
+            cfg = self.model_loader.config.get("reranker", {})
+            reranker = load_reranker(
+                cfg.get("model_name", "BAAI/bge-reranker-v2-m3"),
+                int(cfg.get("top_n", 5)),
+            )
 
             log.info("CrossEncoder reranker loaded successfully",session_id=self.session_id,)
 
@@ -230,7 +234,3 @@ class ConversationalRAG:
         except Exception as e:
             log.error("Failed to build LCEL chain", error=str(e), session_id=self.session_id)
             raise DocumentPortalException("Failed to build LCEL chain", sys)
-            
-            
-
-     

@@ -29,11 +29,11 @@ define user goodbye
 #############################################
 
 define bot greeting response
-    "Hello! I'm your zoning ordinance assistant. How can I help you today?"
+    "Hello! Ask me anything about the documents you uploaded."
 
 
 define bot thanks response
-    "You're welcome! Let me know if you have another zoning or land-use question."
+    "You're welcome! Let me know if you have another question about your documents."
 
 
 define bot goodbye response
@@ -41,7 +41,7 @@ define bot goodbye response
 
 
 define bot out of scope
-    "I'm designed to answer questions about zoning ordinances and the uploaded planning documents."
+    "I can only answer questions about the documents you uploaded."
 
 
 define bot insufficient context
