@@ -27,3 +27,9 @@ Thumbs.db
 # Build
 dist/
 build/
+# Runtime data (uploaded files, logs, downloaded models) - never commit
+data/
+logs/
+docling_models/
+faiss_index/
+.pytest_cache/

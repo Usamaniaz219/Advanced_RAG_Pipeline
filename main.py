@@ -1,7 +1,7 @@
 from __future__ import annotations
 import os
 from pathlib import Path
-from typing import Dict, List
+from typing import Any, Dict, List
 
 from fastapi import FastAPI, File, UploadFile, HTTPException, Request
 from fastapi.responses import HTMLResponse
@@ -14,7 +14,8 @@ from multi_doc_chat.src.document_ingestion.data_ingestion import ChatIngestor
 from multi_doc_chat.src.document_chat.reteriver import ConversationalRAG
 from langchain_core.messages import HumanMessage, AIMessage
 from multi_doc_chat.exception.custom_exception import DocumentPortalException
-from multi_doc_chat.guadrails.config.service import GuardrailsService
+from multi_doc_chat.guadrails.service import GuardrailsService
+from multi_doc_chat.utils.docling_processor import SUPPORTED_EXTENSIONS
 
 
 # ----------------------------
@@ -40,9 +41,12 @@ templates = Jinja2Templates(directory=str(templates_dir))
 
 
 # ----------------------------
-# Simple in-memory chat history
+# In-memory sessions
 # ----------------------------
-SESSIONS: Dict[str, List[dict]] = {}
+# session_id -> {"history": [{"role", "content"}, ...], "guardrails": GuardrailsService | None}
+# Sessions live in process memory: they are lost on restart and are not shared
+# between multiple uvicorn workers.
+SESSIONS: Dict[str, Dict[str, Any]] = {}
 
 
 # ----------------------------
@@ -90,10 +94,18 @@ def home(request: Request) -> HTMLResponse:
     return templates.TemplateResponse("index.html", {"request": request})
 
 
+# Sync handler on purpose: parsing and embedding are CPU/IO heavy, and FastAPI
+# runs sync handlers in a thread pool instead of blocking the event loop.
 @app.post("/upload", response_model=UploadResponse)
-async def upload(files: List[UploadFile] = File(...)) -> UploadResponse:
+def upload(files: List[UploadFile] = File(...)) -> UploadResponse:
     if not files:
         raise HTTPException(status_code=400, detail="No files uploaded")
+
+    if not any(Path(f.filename or "").suffix.lower() in SUPPORTED_EXTENSIONS for f in files):
+        raise HTTPException(
+            status_code=400,
+            detail=f"No supported files. Supported types: {', '.join(sorted(SUPPORTED_EXTENSIONS))}",
+        )
 
     try:
         # Wrap FastAPI files to preserve filename/ext and provide a read buffer
@@ -102,7 +114,7 @@ async def upload(files: List[UploadFile] = File(...)) -> UploadResponse:
         ingestor = ChatIngestor(use_session_dirs=True)
         session_id = ingestor.session_id
 
-        # Save, load, split, embed, and write FAISS index with MMR
+        # Save, parse, chunk, embed and index into Milvus (tagged with this session_id)
         ingestor.built_retriver(
             uploaded_files=wrapped_files,
             search_type="mmr",
@@ -110,13 +122,8 @@ async def upload(files: List[UploadFile] = File(...)) -> UploadResponse:
             lambda_mult=0.5
         )
 
-        # Initialize empty history for this session
-        # SESSIONS[session_id] = []
-
-        SESSIONS[session_id] = {
-        "history": [],
-        "rag": None,
-        "guardrails": None}
+        # Guardrails (and the RAG chain inside them) are built lazily on the first chat.
+        SESSIONS[session_id] = {"history": [], "guardrails": None}
 
         return UploadResponse(session_id=session_id, indexed=True, message="Indexing complete with MMR")
     except DocumentPortalException as e:
@@ -148,21 +155,17 @@ async def chat(req: ChatRequest) -> ChatResponse:
         # -------------------------------------------------------
         # Create RAG + Guardrails once per session
         # -------------------------------------------------------
-        if "guardrails" not in session:
+        if session.get("guardrails") is None:
 
             rag = ConversationalRAG(session_id=session_id)
 
             rag.load_retriever_from_milvus(
-                collection_name="documents",
                 search_type="mmr",
                 fetch_k=20,
                 lambda_mult=0.5,
             )
 
-            guardrails = GuardrailsService(rag)
-
-            session["rag"] = rag
-            session["guardrails"] = guardrails
+            session["guardrails"] = GuardrailsService(rag)
 
         guardrails = session["guardrails"]
 
@@ -208,18 +211,6 @@ async def chat(req: ChatRequest) -> ChatResponse:
             }
         )
 
-        # -------------------------------------------------------
-        # Optional: Debug NeMo Guardrails
-        # -------------------------------------------------------
-        info = guardrails.explain()
-
-        info.print_llm_calls_summary()
-
-        print(info.colang_history)
-
-        if len(info.llm_calls) > 0:
-            print(info.llm_calls[0].prompt)
-
         return ChatResponse(answer=answer)
 
     except DocumentPortalException as e:
@@ -233,5 +224,5 @@ async def chat(req: ChatRequest) -> ChatResponse:
 # Uvicorn entrypoint for `python main.py` (optional)
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("main:app", host="0.0.0.0", port=int(os.getenv("PORT", "8080")), reload=True)
+    uvicorn.run("main:app", host="0.0.0.0", port=int(os.getenv("PORT", "8080")))
 
