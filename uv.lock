@@ -29,7 +29,7 @@ wheels = [
 ]
 
 [[package]]
-name = "advanced-rag-pipeline"
+name = "grounded-doc-chat"
 version = "0.2.0"
 source = { virtual = "." }
 dependencies = [

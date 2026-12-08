@@ -1,4 +1,4 @@
-# Advanced RAG Pipeline (MultiDocChat)
+# Grounded Doc Chat
 
 Upload your documents, then chat with them. Answers are grounded only in the files you uploaded, and every user session is isolated from every other.
 
@@ -84,8 +84,8 @@ flowchart LR
 ### 1. Install
 
 ```bash
-git clone https://github.com/Usamaniaz219/Advanced_RAG_Pipeline.git
-cd Advanced_RAG_Pipeline
+git clone https://github.com/Usamaniaz219/grounded-doc-chat.git
+cd grounded-doc-chat
 uv sync
 ```
 

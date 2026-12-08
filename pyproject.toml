@@ -1,5 +1,5 @@
 [project]
-name = "advanced-rag-pipeline"
+name = "grounded-doc-chat"
 version = "0.2.0"
 description = "Multi-document chat: upload files, ask questions, get grounded answers. Docling parsing, Milvus hybrid storage, cross-encoder reranking and NeMo Guardrails, served with FastAPI."
 readme = "README.md"
