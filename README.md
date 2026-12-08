@@ -6,29 +6,36 @@ The pipeline combines layout-aware parsing (Docling), heading-aware chunking, a 
 
 ## How it works
 
-```
-                 ┌──────────────── Ingestion (POST /upload) ────────────────┐
-  PDF / DOCX /   │  Docling parse   →  HTML header   →  Gemini      →  Milvus  │
-  PPTX / MD /  ──▶│  (layout, tables)   chunking         embeddings     (tagged │
-  HTML / TXT     │                     h1/h2/h3 + size                 session_id)
-                 └──────────────────────────────────────────────────────────┘
-                 ┌──────────────── Chat (POST /chat) ───────────────────────┐
-  User question  │  NeMo input   →  Query     →  MMR search  →  Cross-encoder │
-  + history    ──▶│  self-check      rewriter     (session      reranker      │
-                 │                  (Gemini)      filter)       bge-reranker  │
-                 │                                    ↓                       │
-                 │  NeMo output  ←  Answer generator (Gemini, context only)  │──▶ Answer
-                 │  self-check                                                │
-                 └──────────────────────────────────────────────────────────┘
+The app runs two pipelines: an **indexing pipeline** when you upload files, and a **question-answering pipeline** every time you ask something. Both are scoped to your session, so each user only ever searches their own documents.
+
+```mermaid
+flowchart LR
+    subgraph Indexing["Indexing · POST /upload"]
+        direction LR
+        F[Your files] --> P[Docling parsing] --> C[Heading-aware chunking] --> E[Gemini embeddings] --> M[(Milvus)]
+    end
+    subgraph Answering["Question answering · POST /chat"]
+        direction LR
+        Q[Question + chat history] --> G1{{Input guardrail}} --> R[Query rewriter] --> S[MMR search] --> X[Cross-encoder reranker] --> A[Answer generator] --> G2{{Output guardrail}} --> O[Answer]
+    end
+    M -. session-filtered search .-> S
 ```
 
-1. **Upload.** Files are saved under `data/<session_id>/` with their original (sanitized) names.
-2. **Parse.** Docling converts PDF, DOCX, PPTX, Markdown and HTML into structural HTML, including tables. Plain-text files are wrapped in paragraphs instead, because Docling does not read `.txt`.
-3. **Chunk.** `HTMLHeaderTextSplitter` splits on `h1`/`h2`/`h3` and records them as `section`/`subsection`/`topic` metadata. `RecursiveCharacterTextSplitter` then caps each chunk at 1,000 characters with 150 characters of overlap.
-4. **Index.** Chunks are embedded with `gemini-embedding-001` and stored in one Milvus collection. Each chunk carries its `session_id` and a content hash as its ID, so duplicate chunks are dropped.
-5. **Retrieve.** For each question, the query rewriter turns the conversation into a standalone question. MMR search (k=5, fetch_k=20) runs **only over the current session's chunks**, and a `BAAI/bge-reranker-v2-m3` cross-encoder keeps the best 5.
-6. **Answer.** Gemini answers from the retrieved context only, and replies "I don't know" when the answer isn't there.
-7. **Guard.** NeMo Guardrails checks each message for prompt injection, requests for system prompts and abusive content before the RAG flow runs, and checks the reply before it is returned. Greetings, thanks and goodbyes get canned responses.
+### Indexing pipeline
+
+1. **Save.** Uploaded files are stored under `data/<session_id>/`, keeping their original (sanitized) names so answers can point back to a recognizable file.
+2. **Parse.** [Docling](https://github.com/docling-project/docling) reads PDF, DOCX, PPTX, Markdown and HTML with layout analysis, so headings, reading order and tables survive the conversion. The result is exported as structural HTML. Plain-text files skip Docling and are wrapped into paragraphs directly.
+3. **Chunk.** The HTML is split at `h1`, `h2` and `h3` headings first, and each chunk records the headings it sits under as `section`, `subsection` and `topic`. Long sections are then cut into chunks of at most 1,000 characters with 150 characters of overlap, so no chunk loses its context.
+4. **Embed and store.** Each chunk is embedded with Gemini's `gemini-embedding-001` and written to Milvus together with its session ID and metadata. Chunk IDs are hashes of the content and its location, so the same chunk is never stored twice.
+
+### Question-answering pipeline
+
+1. **Input guardrail.** NeMo Guardrails screens the message first. Prompt-injection attempts, requests for the system prompt and abusive content are refused before any retrieval happens. Greetings, thanks and goodbyes get a short canned reply.
+2. **Rewrite the question.** Follow-ups like "what about the second one?" depend on earlier turns, so Gemini rewrites the question into a standalone one using the chat history.
+3. **Retrieve.** Milvus runs a Maximal Marginal Relevance (MMR) search restricted to the current session's chunks: it fetches the 20 closest chunks and picks 5 that are both relevant and different from each other, so the context is not five near-identical passages.
+4. **Rerank.** The `BAAI/bge-reranker-v2-m3` cross-encoder reads the question and each chunk together and re-orders the chunks by relevance, putting the best evidence first. This is more precise than vector similarity alone.
+5. **Answer.** Gemini (`gemini-2.5-flash`) answers using only the retrieved context and the conversation, and says it doesn't know when the documents don't contain the answer.
+6. **Output guardrail.** The reply is checked once more for offensive content and for leaks of internal instructions before it is returned to the user.
 
 ## Tech stack
 
@@ -152,9 +159,3 @@ docker run -p 8080:8080 -e GOOGLE_API_KEY=... -e MILVUS_URI=http://host.docker.i
 The image installs the exact versions from `uv.lock` and runs with `ENV=production`, which skips loading `.env`.
 
 **CI/CD:** on every push to `main`, the `CI` workflow runs the tests. When they pass, the `CI/CD to ECS Fargate` workflow builds the image, pushes it to Amazon ECR and deploys the task definition in `.github/workflows/task_defination.json`. In ECS, the Gemini key comes from AWS Secrets Manager. `MILVUS_URI` must also be set on the task to a Milvus endpoint the service can reach.
-
-## Limitations
-
-- Sessions and chat history are kept in memory: they are lost on restart and are not shared between multiple Uvicorn workers or ECS tasks. Run a single worker, or move sessions to Redis for scale-out.
-- Uploaded files and their Milvus chunks are never cleaned up automatically.
-- Page numbers are not preserved through Docling's HTML export, so the `page` field is currently always `0`.
