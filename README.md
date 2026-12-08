@@ -59,8 +59,8 @@ flowchart LR
 │   ├── config/config.yaml          # Models, Milvus, retriever and reranker settings
 │   ├── src/
 │   │   ├── document_ingestion/data_ingestion.py   # ChatIngestor, MilvusManager
-│   │   └── document_chat/reteriver.py             # ConversationalRAG (LCEL chain)
-│   ├── guadrails/
+│   │   └── document_chat/retriever.py             # ConversationalRAG (LCEL chain)
+│   ├── guardrails/
 │   │   ├── service.py              # GuardrailsService (wraps LLMRails)
 │   │   ├── actions.py              # rag_search action → ConversationalRAG
 │   │   └── config/                 # config.yaml (prompts, rails) + rails.co (flows)
@@ -158,4 +158,4 @@ docker run -p 8080:8080 -e GOOGLE_API_KEY=... -e MILVUS_URI=http://host.docker.i
 
 The image installs the exact versions from `uv.lock` and runs with `ENV=production`, which skips loading `.env`.
 
-**CI/CD:** on every push to `main`, the `CI` workflow runs the tests. When they pass, the `CI/CD to ECS Fargate` workflow builds the image, pushes it to Amazon ECR and deploys the task definition in `.github/workflows/task_defination.json`. In ECS, the Gemini key comes from AWS Secrets Manager. `MILVUS_URI` must also be set on the task to a Milvus endpoint the service can reach.
+**CI/CD:** on every push to `main`, the `CI` workflow runs the tests. When they pass, the `CI/CD to ECS Fargate` workflow builds the image, pushes it to Amazon ECR and deploys the task definition in `.github/workflows/task_definition.json`. In ECS, the Gemini key comes from AWS Secrets Manager. `MILVUS_URI` must also be set on the task to a Milvus endpoint the service can reach.
