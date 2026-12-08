@@ -1,6 +1,6 @@
 import pytest
 
-import multi_doc_chat.src.document_chat.reteriver as r
+import multi_doc_chat.src.document_chat.retriever as r
 from multi_doc_chat.exception.custom_exception import DocumentPortalException
 from multi_doc_chat.prompts.prompt_library import get_prompt
 from tests.conftest import SESSION_ID

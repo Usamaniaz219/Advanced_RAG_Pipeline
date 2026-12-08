@@ -84,7 +84,7 @@ class FakeModelLoader:
 @pytest.fixture
 def stub_model_loader(monkeypatch):
     """Replace ModelLoader everywhere it was imported, so no API keys or network are needed."""
-    import multi_doc_chat.src.document_chat.reteriver as r
+    import multi_doc_chat.src.document_chat.retriever as r
     import multi_doc_chat.src.document_ingestion.data_ingestion as di
     import multi_doc_chat.utils.model_loader as ml
 

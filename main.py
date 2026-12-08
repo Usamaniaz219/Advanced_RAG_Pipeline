@@ -11,10 +11,10 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
 from multi_doc_chat.src.document_ingestion.data_ingestion import ChatIngestor
-from multi_doc_chat.src.document_chat.reteriver import ConversationalRAG
+from multi_doc_chat.src.document_chat.retriever import ConversationalRAG
 from langchain_core.messages import HumanMessage, AIMessage
 from multi_doc_chat.exception.custom_exception import DocumentPortalException
-from multi_doc_chat.guadrails.service import GuardrailsService
+from multi_doc_chat.guardrails.service import GuardrailsService
 from multi_doc_chat.utils.docling_processor import SUPPORTED_EXTENSIONS
 
 

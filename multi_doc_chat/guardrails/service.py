@@ -6,9 +6,9 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from nemoguardrails import LLMRails, RailsConfig
 
 from multi_doc_chat.exception.custom_exception import DocumentPortalException
-from multi_doc_chat.guadrails.actions import RAGActions
+from multi_doc_chat.guardrails.actions import RAGActions
 from multi_doc_chat.logger import GLOBAL_LOGGER as log
-from multi_doc_chat.src.document_chat.reteriver import ConversationalRAG
+from multi_doc_chat.src.document_chat.retriever import ConversationalRAG
 
 # Rails definition (config.yaml + rails.co) lives next to this module.
 DEFAULT_CONFIG_PATH = Path(__file__).resolve().parent / "config"
