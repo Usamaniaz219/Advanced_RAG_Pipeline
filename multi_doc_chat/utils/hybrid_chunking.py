@@ -1,11 +1,11 @@
-import logging
 from typing import List
-# import pandas as pd
+
 from langchain_core.documents import Document
 from langchain_text_splitters import HTMLHeaderTextSplitter, RecursiveCharacterTextSplitter
 
-# Setup logger matching your environment blueprint
-log = logging.getLogger(__name__)
+# structlog logger: accepts keyword fields like log.info("msg", chunks=3).
+# (The stdlib logging.getLogger raised TypeError on those keyword arguments.)
+from multi_doc_chat.logger import GLOBAL_LOGGER as log
 
 
 class DocumentProcessor:
