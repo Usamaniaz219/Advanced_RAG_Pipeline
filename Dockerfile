@@ -1,37 +1,29 @@
-# Use official Python image
 FROM python:3.12-slim
 
-# Set environment variables
-ENV PYTHONDONTWRITEBYTECODE=1
-ENV PYTHONUNBUFFERED=1
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    UV_LINK_MODE=copy \
+    UV_COMPILE_BYTECODE=1 \
+    # Install the locked dependencies into the system interpreter.
+    UV_PROJECT_ENVIRONMENT=/usr/local \
+    ENV=production
 
-# Set workdir
 WORKDIR /app
 
-# Install OS dependencies
-RUN apt-get update && apt-get install -y build-essential poppler-utils curl && rm -rf /var/lib/apt/lists/*
+# libgl1/libglib2.0-0 are needed by the OpenCV build that Docling's OCR uses.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl libgl1 libglib2.0-0 \
+    && rm -rf /var/lib/apt/lists/*
 
-# Install uv (Python package/dependency manager)
-RUN curl -LsSf https://astral.sh/uv/install.sh | sh
-ENV PATH="/root/.local/bin:$PATH"
-ENV UV_LINK_MODE=copy
-ENV PYTHONPATH="/app:/app/multi_doc_chat"
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
 
-# Copy dependency manifests for better layer caching
-COPY requirements.txt ./
+# Dependencies first, for layer caching. pyproject.toml + uv.lock are the single source of truth.
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-dev --no-install-project
 
-# Install dependencies into the system interpreter using uv pip
-RUN uv pip install --system -r requirements.txt
-
-# Copy project files
 COPY . .
 
-
-# Expose port
 EXPOSE 8080
 
-# Run FastAPI with uvicorn
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8080", "--reload"]
-
-# Replace last CMD in prod
-#CMD ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8080", "--workers", "4"]
+# Set MILVUS_URI and GOOGLE_API_KEY (or the apikeyliveclass JSON secret) at runtime.
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8080"]

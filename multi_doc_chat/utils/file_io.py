@@ -6,13 +6,14 @@ from typing import Iterable, List
 from multi_doc_chat.logger.custom_logger import CustomLogger
 from multi_doc_chat.exception.custom_exception import DocumentPortalException
 
-SUPPORTED_EXTENSIONS = {".pdf", ".docx", ".txt", ".pptx", ".md", ".csv", ".xlsx", ".xls", ".db", ".sqlite", ".sqlite3"}
+# Single source of truth: only save files the loader can actually parse.
+from multi_doc_chat.utils.docling_processor import SUPPORTED_EXTENSIONS
 
 # Local logger instance
 log = CustomLogger().get_logger(__name__)
 
 def save_uploaded_files(uploaded_files: Iterable, target_dir: Path) -> List[Path]:
-    """Save uploaded files (Streamlit-like) and return local paths."""
+    """Save supported uploaded files into target_dir and return their local paths."""
     try:
         target_dir.mkdir(parents=True, exist_ok=True)
         saved: List[Path] = []
@@ -25,8 +26,8 @@ def save_uploaded_files(uploaded_files: Iterable, target_dir: Path) -> List[Path
                 continue
             # Clean file name (only alphanum, dash, underscore)
             safe_name = re.sub(r'[^a-zA-Z0-9_\-]', '_', Path(name).stem).lower()
+            # Keep the original name (sanitized) so citations show a meaningful filename.
             fname = f"{safe_name}_{uuid.uuid4().hex[:6]}{ext}"
-            fname = f"{uuid.uuid4().hex[:8]}{ext}"
             out = target_dir / fname
             with open(out, "wb") as f:
                 # Prefer underlying file buffer when available (e.g., Starlette UploadFile.file)
