@@ -3,7 +3,7 @@ import io
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
-from multi_doc_chat.guadrails.service import DEFAULT_CONFIG_PATH, to_rails_messages
+from multi_doc_chat.guardrails.service import DEFAULT_CONFIG_PATH, to_rails_messages
 from multi_doc_chat.utils.docling_processor import SUPPORTED_EXTENSIONS, load_documents
 from multi_doc_chat.utils.file_io import save_uploaded_files
 from multi_doc_chat.utils.model_loader import ApiKeyManager

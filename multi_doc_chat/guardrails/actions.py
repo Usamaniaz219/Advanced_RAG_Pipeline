@@ -6,7 +6,7 @@ from nemoguardrails.actions import action
 
 from multi_doc_chat.exception.custom_exception import DocumentPortalException
 from multi_doc_chat.logger import GLOBAL_LOGGER as log
-from multi_doc_chat.src.document_chat.reteriver import ConversationalRAG
+from multi_doc_chat.src.document_chat.retriever import ConversationalRAG
 
 
 class RAGActions:
