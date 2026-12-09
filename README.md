@@ -1,5 +1,10 @@
 # Grounded Doc Chat
 
+[![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+[![Milvus](https://img.shields.io/badge/vector%20store-Milvus-00A1EA)](https://milvus.io/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+
 Upload your documents, then chat with them. Answers are grounded only in the files you uploaded, and every user session is isolated from every other.
 
 The pipeline combines layout-aware parsing (Docling), heading-aware chunking, a Milvus vector store, MMR retrieval with cross-encoder reranking, conversational query rewriting, and NeMo Guardrails on both input and output, all served by a FastAPI app with a simple web UI.
@@ -152,10 +157,14 @@ The tests stub out the LLM, embeddings, Milvus and the reranker, so they need no
 ## Docker and deployment
 
 ```bash
-docker build -t multi-doc-chat .
-docker run -p 8080:8080 -e GOOGLE_API_KEY=... -e MILVUS_URI=http://host.docker.internal:19530 multi-doc-chat
+docker build -t grounded-doc-chat .
+docker run -p 8080:8080 -e GOOGLE_API_KEY=... -e MILVUS_URI=http://host.docker.internal:19530 grounded-doc-chat
 ```
 
 The image installs the exact versions from `uv.lock` and runs with `ENV=production`, which skips loading `.env`.
 
 **CI/CD:** on every push to `main`, the `CI` workflow runs the tests. When they pass, the `CI/CD to ECS Fargate` workflow builds the image, pushes it to Amazon ECR and deploys the task definition in `.github/workflows/task_definition.json`. In ECS, the Gemini key comes from AWS Secrets Manager. `MILVUS_URI` must also be set on the task to a Milvus endpoint the service can reach.
+
+## License
+
+Released under the [MIT License](LICENSE).
