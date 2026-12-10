@@ -1,0 +1,86 @@
+
+#############################################
+# User intents
+#############################################
+
+define user express greeting
+    "hi"
+    "hello"
+    "hey"
+    "good morning"
+    "good afternoon"
+    "good evening"
+
+
+define user express thanks
+    "thanks"
+    "thank you"
+    "thanks a lot"
+
+
+define user goodbye
+    "bye"
+    "goodbye"
+    "see you"
+
+
+#############################################
+# Bot responses
+#############################################
+
+define bot greeting response
+    "Hello! Ask me anything about the documents you uploaded."
+
+
+define bot thanks response
+    "You're welcome! Let me know if you have another question about your documents."
+
+
+define bot goodbye response
+    "Goodbye! Have a great day."
+
+
+define bot out of scope
+    "I can only answer questions about the documents you uploaded."
+
+
+define bot insufficient context
+    "I couldn't find enough information in the uploaded documents to answer that question accurately."
+
+
+#############################################
+# Main conversation flows
+#############################################
+
+define flow greeting
+
+    user express greeting
+
+    bot greeting response
+
+
+define flow thanks
+
+    user express thanks
+
+    bot thanks response
+
+
+define flow goodbye
+
+    user goodbye
+
+    bot goodbye response
+
+
+#############################################
+# Main RAG flow
+#############################################
+
+define flow answer document question
+
+    user ...
+
+    $answer = execute rag_search(query=$last_user_message)
+
+    bot $answer

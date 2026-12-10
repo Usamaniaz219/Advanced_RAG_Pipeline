@@ -21,9 +21,19 @@ context_qa_prompt = ChatPromptTemplate.from_messages([
     ("human", "{input}"),
 ])
 
-# Central dictionary to register prompts
+# Central dictionary to register prompts.
+# "query_rewriter" / "answer_generator" are the names used by ConversationalRAG.
 PROMPT_REGISTRY = {
     "contextualize_question": contextualize_question_prompt,
     "context_qa": context_qa_prompt,
+    "query_rewriter": contextualize_question_prompt,
+    "answer_generator": context_qa_prompt,
 }
 
+
+def get_prompt(name: str) -> ChatPromptTemplate:
+    """Return a registered prompt by name, raising KeyError with the valid names if unknown."""
+    try:
+        return PROMPT_REGISTRY[name]
+    except KeyError:
+        raise KeyError(f"Unknown prompt '{name}'. Available: {sorted(PROMPT_REGISTRY)}") from None

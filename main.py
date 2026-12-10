@@ -1,7 +1,7 @@
 from __future__ import annotations
 import os
 from pathlib import Path
-from typing import Dict, List
+from typing import Any, Dict, List
 
 from fastapi import FastAPI, File, UploadFile, HTTPException, Request
 from fastapi.responses import HTMLResponse
@@ -11,9 +11,11 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
 from multi_doc_chat.src.document_ingestion.data_ingestion import ChatIngestor
-from multi_doc_chat.src.document_chat.retrieval import ConversationalRAG
+from multi_doc_chat.src.document_chat.retriever import ConversationalRAG
 from langchain_core.messages import HumanMessage, AIMessage
 from multi_doc_chat.exception.custom_exception import DocumentPortalException
+from multi_doc_chat.guardrails.service import GuardrailsService
+from multi_doc_chat.utils.docling_processor import SUPPORTED_EXTENSIONS
 
 
 # ----------------------------
@@ -39,9 +41,12 @@ templates = Jinja2Templates(directory=str(templates_dir))
 
 
 # ----------------------------
-# Simple in-memory chat history
+# In-memory sessions
 # ----------------------------
-SESSIONS: Dict[str, List[dict]] = {}
+# session_id -> {"history": [{"role", "content"}, ...], "guardrails": GuardrailsService | None}
+# Sessions live in process memory: they are lost on restart and are not shared
+# between multiple uvicorn workers.
+SESSIONS: Dict[str, Dict[str, Any]] = {}
 
 
 # ----------------------------
@@ -89,10 +94,18 @@ def home(request: Request) -> HTMLResponse:
     return templates.TemplateResponse("index.html", {"request": request})
 
 
+# Sync handler on purpose: parsing and embedding are CPU/IO heavy, and FastAPI
+# runs sync handlers in a thread pool instead of blocking the event loop.
 @app.post("/upload", response_model=UploadResponse)
-async def upload(files: List[UploadFile] = File(...)) -> UploadResponse:
+def upload(files: List[UploadFile] = File(...)) -> UploadResponse:
     if not files:
         raise HTTPException(status_code=400, detail="No files uploaded")
+
+    if not any(Path(f.filename or "").suffix.lower() in SUPPORTED_EXTENSIONS for f in files):
+        raise HTTPException(
+            status_code=400,
+            detail=f"No supported files. Supported types: {', '.join(sorted(SUPPORTED_EXTENSIONS))}",
+        )
 
     try:
         # Wrap FastAPI files to preserve filename/ext and provide a read buffer
@@ -101,7 +114,7 @@ async def upload(files: List[UploadFile] = File(...)) -> UploadResponse:
         ingestor = ChatIngestor(use_session_dirs=True)
         session_id = ingestor.session_id
 
-        # Save, load, split, embed, and write FAISS index with MMR
+        # Save, parse, chunk, embed and index into Milvus (tagged with this session_id)
         ingestor.built_retriver(
             uploaded_files=wrapped_files,
             search_type="mmr",
@@ -109,8 +122,8 @@ async def upload(files: List[UploadFile] = File(...)) -> UploadResponse:
             lambda_mult=0.5
         )
 
-        # Initialize empty history for this session
-        SESSIONS[session_id] = []
+        # Guardrails (and the RAG chain inside them) are built lazily on the first chat.
+        SESSIONS[session_id] = {"history": [], "guardrails": None}
 
         return UploadResponse(session_id=session_id, indexed=True, message="Indexing complete with MMR")
     except DocumentPortalException as e:
@@ -123,49 +136,93 @@ async def upload(files: List[UploadFile] = File(...)) -> UploadResponse:
 async def chat(req: ChatRequest) -> ChatResponse:
     session_id = req.session_id
     message = req.message.strip()
-    if not session_id or session_id not in SESSIONS:
-        raise HTTPException(status_code=400, detail="Invalid or expired session_id. Re-upload documents.")
-    if not message:
-        raise HTTPException(status_code=400, detail="Message cannot be empty")
 
-    try:
-        # Build RAG and load retriever from persisted FAISS with MMR
-        rag = ConversationalRAG(session_id=session_id)
-        index_path = f"faiss_index/{session_id}"
-        rag.load_retriever_from_faiss(
-            index_path=index_path,
-            search_type="mmr",
-            fetch_k=20,
-            lambda_mult=0.5
+    if not session_id or session_id not in SESSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid or expired session_id. Re-upload documents."
         )
 
-        # Use simple in-memory history and convert to BaseMessage list
-        simple = SESSIONS.get(session_id, [])
+    if not message:
+        raise HTTPException(
+            status_code=400,
+            detail="Message cannot be empty"
+        )
+
+    try:
+        session = SESSIONS[session_id]
+
+        # -------------------------------------------------------
+        # Create RAG + Guardrails once per session
+        # -------------------------------------------------------
+        if session.get("guardrails") is None:
+
+            rag = ConversationalRAG(session_id=session_id)
+
+            rag.load_retriever_from_milvus(
+                search_type="mmr",
+                fetch_k=20,
+                lambda_mult=0.5,
+            )
+
+            session["guardrails"] = GuardrailsService(rag)
+
+        guardrails = session["guardrails"]
+
+        # -------------------------------------------------------
+        # Convert history to LangChain messages
+        # -------------------------------------------------------
         lc_history = []
-        for m in simple:
-            role = m.get("role")
-            content = m.get("content", "")
-            if role == "user":
-                lc_history.append(HumanMessage(content=content))
-            elif role == "assistant":
-                lc_history.append(AIMessage(content=content))
 
-        answer = rag.invoke(message, chat_history=lc_history)
+        for m in session["history"]:
 
-        # Update history
-        simple.append({"role": "user", "content": message})
-        simple.append({"role": "assistant", "content": answer})
-        SESSIONS[session_id] = simple
+            if m["role"] == "user":
+                lc_history.append(
+                    HumanMessage(content=m["content"])
+                )
+
+            elif m["role"] == "assistant":
+                lc_history.append(
+                    AIMessage(content=m["content"])
+                )
+
+        # -------------------------------------------------------
+        # Execute through NeMo Guardrails
+        # -------------------------------------------------------
+        answer = await guardrails.chat(
+            user_message=message,
+            chat_history=lc_history,
+        )
+
+        # -------------------------------------------------------
+        # Save conversation history
+        # -------------------------------------------------------
+        session["history"].append(
+            {
+                "role": "user",
+                "content": message,
+            }
+        )
+
+        session["history"].append(
+            {
+                "role": "assistant",
+                "content": answer,
+            }
+        )
 
         return ChatResponse(answer=answer)
+
     except DocumentPortalException as e:
         raise HTTPException(status_code=500, detail=str(e))
+
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Chat failed: {e}")
+
 
 
 # Uvicorn entrypoint for `python main.py` (optional)
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("main:app", host="0.0.0.0", port=int(os.getenv("PORT", "8000")), reload=True)
+    uvicorn.run("main:app", host="0.0.0.0", port=int(os.getenv("PORT", "8080")))
 
