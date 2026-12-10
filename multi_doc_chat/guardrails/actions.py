@@ -1,5 +1,5 @@
 import asyncio
-from typing import List, Optional
+from typing import List
 
 from langchain_core.messages import BaseMessage
 from nemoguardrails.actions import action
