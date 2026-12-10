@@ -1,5 +1,4 @@
 import sys
-import os
 from operator import itemgetter
 from typing import List, Optional, Dict, Any
 

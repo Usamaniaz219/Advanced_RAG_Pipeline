@@ -1,5 +1,6 @@
 # Grounded Doc Chat
 
+[![CI](https://github.com/Usamaniaz219/grounded-doc-chat/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Usamaniaz219/grounded-doc-chat/actions/workflows/ci.yml)
 [![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![Milvus](https://img.shields.io/badge/vector%20store-Milvus-00A1EA)](https://milvus.io/)
