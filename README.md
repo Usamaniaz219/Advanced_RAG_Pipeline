@@ -14,7 +14,7 @@ The pipeline combines layout-aware parsing (Docling), heading-aware chunking, a 
 The app runs two pipelines: an **indexing pipeline** when you upload files, and a **question-answering pipeline** every time you ask something. Both are scoped to your session, so each user only ever searches their own documents.
 
 ```mermaid
-flowchart TD
+flowchart LR
     subgraph Indexing["Indexing · POST /upload"]
         direction TB
         F[Your files] --> P[Docling parsing] --> C[Heading-aware chunking] --> E[Gemini embeddings] --> M[(Milvus)]
